@@ -6,45 +6,33 @@
 <title>photo</title>
 <style>
   *{box-sizing:border-box;}
-  html{margin:0;padding:0;background:#0d0d0d;color:#eee;}
-  body{
-    margin:0;padding:12px;background:#0d0d0d;color:#eee;
-    min-height:100vh;display:flex;align-items:center;justify-content:center;
-  }
-  #modeToggle{
-    position:fixed;top:10px;left:10px;z-index:10;
-    background:rgba(13,13,13,0.78);color:#aaa;border:1px solid #333;
-    padding:3px 7px;font:12px monospace;cursor:pointer;
-  }
-  #modeToggle:hover{color:#eee;border-color:#666;}
-  #collage{display:grid;gap:0;justify-content:center;align-content:center;}
-  #collage figure{margin:0;overflow:hidden;min-width:0;min-height:0;}
+  html,body{margin:0;padding:0;}
+  #home{margin:0;padding:10px 14px;}
+  #collage{position:relative;margin:0 14px 40px;}
+  #collage figure{margin:0;position:absolute;overflow:hidden;}
   #collage a{display:block;width:100%;height:100%;}
+  /* Boxes are cut to each photo's own aspect ratio, so cover crops nothing. */
   #collage img{width:100%;height:100%;object-fit:cover;display:block;}
-  #err{display:none;padding:8px;}
+  #err{display:none;padding:10px 14px;}
 </style>
 </head>
 <body>
-<button id="modeToggle" type="button" aria-pressed="true">shape: on</button>
+<p id="home"><a href="index.html">&larr; home</a></p>
 <div id="collage"></div>
 <div id="err" role="alert"></div>
 <script>
 /* CONFIG */
 const STATE_COOKIE     = "galleryState";
 const STATE_DAYS       = 30;
-const GRACE_MS         = 5 * 60 * 1000;      /* reloads within 5 min keep the same shape */
-const RECENCY_DECAY_MS = 2 * 3600 * 1000;    /* ~37% at 1h, ~62% at 2h, ~86% at 4h */
-const ALWAYS_CHANGE_MS = 12 * 3600 * 1000;   /* 12h+ absence always switches shape */
+const GRACE_MS         = 5 * 60 * 1000;
+const RECENCY_DECAY_MS = 2 * 3600 * 1000;
+const ALWAYS_CHANGE_MS = 12 * 3600 * 1000;
+const GAP              = 14;      /* gutter between tiles */
+const TARGET_COL       = 260;     /* preferred column width */
+const MIN_COL          = 170;
 const SAMPLE_SIZE      = 24;
-const FP_SIZE          = 8;
 const EDGE_SAMPLES     = 6;
 const EDGE_BAND        = 3;
-const DEDUPE_THRESH    = 0.040;
-const BIG_RATIO        = 0.14;
-const SWAP_ITERS       = 600;
-const GRADIENT_WEIGHT  = 0.35;
-const MIN_SILHOUETTE_N = 7;
-const MAX_COLS         = 48;
 const BEACON_PROXY     = "https://api.allorigins.win/raw?url=";
 const BEACON_URL       = "https://beacon.nist.gov/beacon/2.0/pulse/last";
 const GITHUB_OWNER     = "dadiidoesit";
@@ -52,60 +40,6 @@ const GITHUB_REPO      = "hometown";
 const GITHUB_PATH      = "photo/img";
 const GITHUB_BRANCH    = "main";
 const IMAGE_EXT_RE     = /\.(jpe?g|png|webp|avif|gif)$/i;
-
-/* Shapes are authored as polygons in a unit box; they are rasterised to a cell
-   grid at runtime, so the outline stays exact at any photo count. */
-const SILHOUETTES = {
-  cat: [
-    [0.14,0.00],[0.26,0.14],[0.40,0.14],[0.52,0.00],
-    [0.56,0.22],[0.48,0.34],[0.62,0.50],[0.66,0.78],
-    [0.76,0.78],[0.84,0.56],[0.84,0.36],[0.96,0.36],
-    [0.96,0.64],[0.84,0.90],[0.62,0.96],[0.58,1.00],
-    [0.40,1.00],[0.38,0.90],[0.28,0.90],[0.26,1.00],
-    [0.08,1.00],[0.06,0.76],[0.10,0.50],[0.18,0.34],
-    [0.10,0.22]
-  ],
-  whale: [
-    [0.00,0.58],[0.04,0.34],[0.18,0.18],[0.42,0.18],
-    [0.66,0.42],[0.78,0.48],[0.84,0.08],[0.96,0.04],
-    [0.90,0.38],[1.00,0.58],[0.84,0.62],[0.74,0.64],
-    [0.54,0.86],[0.26,0.90],[0.06,0.80]
-  ],
-  bird: [
-    [0.44,0.10],[0.56,0.10],[0.58,0.22],[0.86,0.02],
-    [1.00,0.14],[0.84,0.44],[0.58,0.48],[0.68,0.94],
-    [0.50,0.86],[0.32,0.94],[0.42,0.48],[0.16,0.44],
-    [0.00,0.14],[0.14,0.02],[0.42,0.22]
-  ],
-  butterfly: [
-    [0.50,0.22],[0.76,0.00],[1.00,0.16],[0.92,0.46],
-    [0.64,0.52],[0.86,0.72],[0.72,1.00],[0.50,0.72],
-    [0.28,1.00],[0.14,0.72],[0.36,0.52],[0.08,0.46],
-    [0.00,0.16],[0.24,0.00]
-  ],
-  fish: [
-    [0.00,0.50],[0.18,0.22],[0.42,0.14],[0.74,0.42],
-    [1.00,0.14],[0.90,0.50],[1.00,0.86],[0.74,0.58],
-    [0.42,0.86],[0.18,0.78]
-  ],
-  heart: [
-    [0.50,0.22],[0.72,0.02],[0.98,0.22],[0.92,0.50],
-    [0.70,0.76],[0.50,1.00],[0.30,0.76],[0.08,0.50],
-    [0.02,0.22],[0.28,0.02]
-  ],
-  tree: [
-    [0.50,0.00],[0.72,0.30],[0.58,0.30],[0.86,0.58],
-    [0.66,0.58],[1.00,0.84],[0.60,0.84],[0.60,1.00],
-    [0.40,1.00],[0.40,0.84],[0.00,0.84],[0.34,0.58],
-    [0.14,0.58],[0.42,0.30],[0.28,0.30]
-  ],
-  moon: [
-    [0.68,0.00],[0.52,0.16],[0.36,0.36],[0.34,0.50],
-    [0.36,0.64],[0.52,0.84],[0.68,1.00],[0.36,0.96],
-    [0.12,0.76],[0.04,0.50],[0.12,0.24],[0.36,0.04]
-  ]
-};
-const SHAPE_NAMES = Object.keys(SILHOUETTES);
 
 /* ---------- cookie + entropy ---------- */
 function getCookie(name){
@@ -167,31 +101,26 @@ async function fetchFreshHex(){
 async function resolveSessionState(){
   const now=Date.now();
   const raw=getCookie(STATE_COOKIE);
-  let prevShape=null, prevVisit=0, prevSeed=null;
+  let prevVisit=0, prevSeed=null;
   if(raw){
-    const [s,t,h]=raw.split("|");
-    if(SILHOUETTES[s] && /^\d+$/.test(t) && h && h.length>=2 && h.length%2===0 && /^[0-9a-fA-F]+$/.test(h)){
-      prevShape=s; prevVisit=Number(t); prevSeed=h;
+    const [t,h]=raw.split("|");
+    if(/^\d+$/.test(t) && h && h.length>=2 && h.length%2===0 && /^[0-9a-fA-F]+$/.test(h)){
+      prevVisit=Number(t); prevSeed=h;
     }
   }
   const rand=()=>crypto.getRandomValues(new Uint32Array(1))[0]/0x100000000;
-  let shapeName=prevShape, seed=prevSeed;
-  if(!prevShape){
+  let seed=prevSeed;
+  if(!prevSeed){
     seed=await fetchFreshHex();
-    shapeName=SHAPE_NAMES[Math.floor(rand()*SHAPE_NAMES.length)];
   }else{
     const elapsed=Math.max(0,now-prevVisit);
     let changeProb=0;
     if(elapsed>=ALWAYS_CHANGE_MS)changeProb=1;
     else if(elapsed>=GRACE_MS)changeProb=1-Math.exp(-(elapsed-GRACE_MS)/RECENCY_DECAY_MS);
-    if(rand()<changeProb){
-      const others=SHAPE_NAMES.filter(n=>n!==prevShape);
-      shapeName=others[Math.floor(rand()*others.length)];
-      seed=await fetchFreshHex();
-    }
+    if(rand()<changeProb)seed=await fetchFreshHex();
   }
-  setCookie(STATE_COOKIE,`${shapeName}|${now}|${seed}`,STATE_DAYS);
-  return {shapeName,seed};
+  setCookie(STATE_COOKIE,`${now}|${seed}`,STATE_DAYS);
+  return seed;
 }
 
 /* ---------- listing + DOM ---------- */
@@ -243,7 +172,7 @@ function waitForImage(img){
   });
 }
 
-/* ---------- colour + perceptual dedupe ---------- */
+/* ---------- colour: every side, not just the touching one ---------- */
 const NEUTRAL_RGB=[128,128,128];
 const NEUTRAL_EDGES={
   top:Array.from({length:EDGE_SAMPLES},()=>NEUTRAL_RGB),
@@ -252,31 +181,11 @@ const NEUTRAL_EDGES={
   right:Array.from({length:EDGE_SAMPLES},()=>NEUTRAL_RGB)
 };
 
-let sampleCanvas=null, sampleCtx=null, fpCanvas=null, fpCtx=null;
-function readFp(img,centerSquare){
-  if(!fpCanvas){
-    fpCanvas=document.createElement("canvas");
-    fpCanvas.width=FP_SIZE; fpCanvas.height=FP_SIZE;
-    fpCtx=fpCanvas.getContext("2d",{willReadFrequently:true});
-  }
-  const nw=img.naturalWidth, nh=img.naturalHeight;
-  if(centerSquare){
-    const s=Math.min(nw,nh);
-    fpCtx.drawImage(img,(nw-s)*0.5,(nh-s)*0.5,s,s,0,0,FP_SIZE,FP_SIZE);
-  }else{
-    fpCtx.drawImage(img,0,0,FP_SIZE,FP_SIZE);
-  }
-  const d=fpCtx.getImageData(0,0,FP_SIZE,FP_SIZE).data;
-  const out=[];
-  for(let i=0;i<d.length;i+=4)out.push([d[i],d[i+1],d[i+2]]);
-  return out;
-}
-
+let sampleCanvas=null, sampleCtx=null;
 function analyzeImage(img){
   const ok=loaded(img);
   const ratio=ok?img.naturalWidth/img.naturalHeight:1;
-  const pixels=ok?img.naturalWidth*img.naturalHeight:0;
-  if(!ok)return {loaded:false,pixels:0,ratio,mean:NEUTRAL_RGB,edges:NEUTRAL_EDGES,fpFull:null,fpCenter:null};
+  if(!ok)return {loaded:false,ratio,mean:NEUTRAL_RGB,edges:NEUTRAL_EDGES};
   try{
     if(!sampleCanvas){
       sampleCanvas=document.createElement("canvas");
@@ -293,16 +202,14 @@ function analyzeImage(img){
 
     const bandAvg=(x0,x1,y0,y1)=>{
       let r=0,g=0,bl=0,n=0;
-      for(let y=y0;y<y1;y++){
-        for(let x=x0;x<x1;x++){
-          const i=(y*SAMPLE_SIZE+x)*4;
-          r+=d[i]; g+=d[i+1]; bl+=d[i+2]; n++;
-        }
+      for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){
+        const i=(y*SAMPLE_SIZE+x)*4;
+        r+=d[i];g+=d[i+1];bl+=d[i+2];n++;
       }
       return [r/n,g/n,bl/n];
     };
     const step=SAMPLE_SIZE/EDGE_SAMPLES;
-    const top=[], bottom=[], left=[], right=[];
+    const top=[],bottom=[],left=[],right=[];
     for(let k=0;k<EDGE_SAMPLES;k++){
       const a=Math.floor(k*step), b=Math.max(a+1,Math.floor((k+1)*step));
       top.push(bandAvg(a,b,0,EDGE_BAND));
@@ -310,368 +217,69 @@ function analyzeImage(img){
       left.push(bandAvg(0,EDGE_BAND,a,b));
       right.push(bandAvg(SAMPLE_SIZE-EDGE_BAND,SAMPLE_SIZE,a,b));
     }
-    return {
-      loaded:true, pixels, ratio, mean,
-      edges:{top,bottom,left,right},
-      fpFull:readFp(img,false),
-      fpCenter:readFp(img,true)
-    };
+    return {loaded:true,ratio,mean,edges:{top,bottom,left,right}};
   }catch(e){
-    return {loaded:false,pixels:0,ratio,mean:NEUTRAL_RGB,edges:NEUTRAL_EDGES,fpFull:null,fpCenter:null};
+    return {loaded:false,ratio,mean:NEUTRAL_RGB,edges:NEUTRAL_EDGES};
   }
 }
 
-function rgbDist(a,b){
-  const rm=(a[0]+b[0])*0.5;
-  const dr=a[0]-b[0], dg=a[1]-b[1], db=a[2]-b[2];
-  return Math.sqrt((2+rm/256)*dr*dr + 4*dg*dg + (2+(255-rm)/256)*db*db);
-}
-const MAX_RGB_DIST=rgbDist([0,0,0],[255,255,255]);
+const luma=c=>0.299*c[0]+0.587*c[1]+0.114*c[2];
 
-function fpDist(a,b){
-  let sum=0;
-  for(let i=0;i<a.length;i++)sum+=rgbDist(a[i],b[i]);
-  return (sum/a.length)/MAX_RGB_DIST;
-}
-
-function dedupeItems(items){
-  const ranked=items.slice().sort((a,b)=>b.pixels-a.pixels);
-  const kept=[];
-  for(const cand of ranked){
-    let isDup=false;
-    if(cand.loaded && cand.fpFull){
-      for(const prev of kept){
-        if(!prev.loaded || !prev.fpFull)continue;
-        if(Math.min(fpDist(cand.fpFull,prev.fpFull),fpDist(cand.fpCenter,prev.fpCenter))<DEDUPE_THRESH){
-          isDup=true;
-          break;
-        }
-      }
-    }
-    if(!isDup)kept.push(cand);
+/* Tone of the sides that actually face other photos. A tile sitting on the gallery's
+   outer column has a wall on one side, so that side is left out of the comparison. */
+function toneOf(item,drop){
+  let sum=0,n=0;
+  for(const side of ["top","bottom","left","right"]){
+    if(drop && drop[side])continue;
+    for(const c of item.edges[side]){sum+=luma(c);n++;}
   }
-  return kept;
+  return n?sum/n:luma(item.mean);
 }
 
-/* ---------- polygon -> cell grid ---------- */
-function pointInPoly(poly,x,y){
-  let inside=false;
-  for(let i=0,j=poly.length-1;i<poly.length;j=i++){
-    const [xi,yi]=poly[i], [xj,yj]=poly[j];
-    if(((yi>y)!==(yj>y)) && (x < (xj-xi)*(y-yi)/(yj-yi)+xi))inside=!inside;
+/* ---------- layout: columns of true-aspect boxes ---------- */
+function computeLayout(items,width){
+  const n=items.length;
+  if(!n)return {placed:[],cols:0,colW:0,width:0,height:0};
+  let cols=Math.max(1,Math.round((width+GAP)/(TARGET_COL+GAP)));
+  cols=Math.min(cols,n);
+  colW=Math.floor((width-GAP*(cols-1))/cols);
+  if(colW<MIN_COL && cols>1){
+    cols=Math.max(1,Math.floor((width+GAP)/(MIN_COL+GAP)));
+    colW=Math.floor((width-GAP*(cols-1))/cols);
   }
-  return inside;
+  const heights=new Array(cols).fill(0);
+  const placed=[];
+  for(const it of items){
+    let c=0;
+    for(let i=1;i<cols;i++)if(heights[i]<heights[c]-0.5)c=i;
+    const h=colW/Math.max(0.05,it.ratio);
+    placed.push({fig:it.fig,x:c*(colW+GAP),y:heights[c],w:colW,h,item:it});
+    heights[c]+=h+GAP;
+  }
+  return {placed,cols,colW,width,height:Math.max(...heights)-GAP};
 }
 
-function rasterisePolygon(poly,cols,rows){
-  const mask=[];
-  let active=0;
-  for(let r=0;r<rows;r++){
-    const row=new Array(cols).fill(false);
-    for(let c=0;c<cols;c++){
-      let hits=0;
-      for(let sy=0;sy<3;sy++){
-        const y=(r+(sy+0.5)/3)/rows;
-        for(let sx=0;sx<3;sx++){
-          const x=(c+(sx+0.5)/3)/cols;
-          if(pointInPoly(poly,x,y))hits++;
-        }
-      }
-      if(hits>=5){row[c]=true;active++;}
-    }
-    mask.push(row);
-  }
-  return {mask,cols,rows,active};
-}
-
-function polyBounds(poly){
-  let minX=1,maxX=0,minY=1,maxY=0;
-  for(const [x,y] of poly){
-    if(x<minX)minX=x; if(x>maxX)maxX=x;
-    if(y<minY)minY=y; if(y>maxY)maxY=y;
-  }
-  return {minX,maxX,minY,maxY,w:Math.max(1e-6,maxX-minX),h:Math.max(1e-6,maxY-minY)};
-}
-function polyArea(poly){
-  let a=0;
-  for(let i=0,j=poly.length-1;i<poly.length;j=i++){
-    a+=(poly[j][0]*poly[i][1]-poly[i][0]*poly[j][1]);
-  }
-  return Math.abs(a/2);
-}
-
-function shapeOf(w,h){
-  if(w===2&&h===2)return "big";
-  if(w===2&&h===1)return "wide";
-  if(w===1&&h===2)return "tall";
-  return "sq";
-}
-
-/* Slot count === mask.active - 3*big - wide - tall, so an exact fit is
-   exactly `excess === 0`: every active cell covered, slot count === N. */
-function partitionMask(maskObj,targetN,desired,stream){
-  const {mask,cols,rows,active}=maskObj;
-  const used=Array.from({length:rows},()=>new Array(cols).fill(false));
-  const slots=[];
-  let excess=active-targetN;
-  if(excess<0)return null;
-
-  const isFree=(r,c)=>r>=0 && r<rows && c>=0 && c<cols && mask[r][c] && !used[r][c];
-  const neighborCount=(r,c)=>{
-    let n=0;
-    for(let dr=-1;dr<=2;dr++)for(let dc=-1;dc<=2;dc++){
-      const rr=r+dr,cc=c+dc;
-      if(rr>=0&&rr<rows&&cc>=0&&cc<cols&&mask[rr][cc])n++;
-    }
-    return n;
-  };
-
-  /* 2x2 tiles in the deep interior first: ears, wings and tails keep 1x1 detail. */
-  let bigMade=0;
-  while(excess>=3 && bigMade<desired.big){
-    const cands=[];
-    for(let r=0;r<rows-1;r++)for(let c=0;c<cols-1;c++){
-      if(isFree(r,c)&&isFree(r,c+1)&&isFree(r+1,c)&&isFree(r+1,c+1)){
-        cands.push({r,c,score:neighborCount(r,c)+stream.nextFloat()*0.5});
-      }
-    }
-    if(!cands.length)break;
-    cands.sort((a,b)=>b.score-a.score);
-    const pick=cands[stream.nextInt(Math.min(3,cands.length))];
-    for(let dr=0;dr<2;dr++)for(let dc=0;dc<2;dc++)used[pick.r+dr][pick.c+dc]=true;
-    slots.push({r:pick.r,c:pick.c,w:2,h:2,shape:"big"});
-    excess-=3; bigMade++;
-  }
-
-  let wideLeft=desired.wide, tallLeft=desired.tall;
-  while(excess>=1){
-    const horiz=[], vert=[];
-    for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
-      if(!isFree(r,c))continue;
-      if(isFree(r,c+1))horiz.push({r,c});
-      if(isFree(r+1,c))vert.push({r,c});
-    }
-    if(!horiz.length && !vert.length)break;
-    let useHoriz;
-    if(!vert.length)useHoriz=true;
-    else if(!horiz.length)useHoriz=false;
-    else{
-      const wWeight=Math.max(1,wideLeft), tWeight=Math.max(1,tallLeft);
-      useHoriz=stream.nextFloat() < wWeight/(wWeight+tWeight);
-    }
-    if(useHoriz){
-      const p=horiz[stream.nextInt(horiz.length)];
-      used[p.r][p.c]=used[p.r][p.c+1]=true;
-      slots.push({r:p.r,c:p.c,w:2,h:1,shape:"wide"});
-      if(wideLeft>0)wideLeft--;
-    }else{
-      const p=vert[stream.nextInt(vert.length)];
-      used[p.r][p.c]=used[p.r+1][p.c]=true;
-      slots.push({r:p.r,c:p.c,w:1,h:2,shape:"tall"});
-      if(tallLeft>0)tallLeft--;
-    }
-    excess--;
-  }
-
-  for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
-    if(isFree(r,c))slots.push({r,c,w:1,h:1,shape:"sq"});
-  }
-  return {slots,excess,cols,rows,active};
-}
-
-function plainGridSlots(n){
-  const cols=Math.max(1,Math.min(MAX_COLS,Math.ceil(Math.sqrt(n))));
-  const rows=Math.ceil(n/cols);
-  const slots=[];
-  for(let i=0;i<n;i++)slots.push({r:Math.floor(i/cols),c:i%cols,w:1,h:1,shape:"sq"});
-  return {slots,cols,rows,exact:false};
-}
-
-function fitSilhouette(shapeName,items,stream){
-  const poly=SILHOUETTES[shapeName];
-  const bb=polyBounds(poly);
-  const fillRatio=Math.max(0.08,Math.min(1,polyArea(poly)/(bb.w*bb.h)));
-  const aspect=bb.w/bb.h;
-
-  let wide=0,tall=0;
-  items.forEach(it=>{
-    if(it.ratio>1.2)wide++;
-    else if(it.ratio<0.83)tall++;
-  });
-  const big=Math.floor(items.length*BIG_RATIO);
-  const desired={big,wide,tall};
-  const desiredArea=items.length+big*3+wide+tall;
-  const idealCols=Math.max(4,Math.round(Math.sqrt((desiredArea/fillRatio)*aspect)));
-
-  for(let delta=0;delta<=16;delta++){
-    const tries=delta===0?[idealCols]:[idealCols-delta,idealCols+delta];
-    for(const cols of tries){
-      if(cols<4 || cols>MAX_COLS)continue;
-      const rows=Math.max(3,Math.round(cols/aspect));
-      const maskObj=rasterisePolygon(poly,cols,rows);
-      if(maskObj.active<items.length)continue;
-      const res=partitionMask(maskObj,items.length,desired,stream);
-      if(!res)continue;
-      if(res.excess===0)return {slots:res.slots,cols:res.cols,rows:res.rows,exact:true};
-    }
-  }
-  return null;
-}
-
-function buildPlan(shapeName,items,stream,useShape){
-  if(useShape && items.length>=MIN_SILHOUETTE_N){
-    const fit=fitSilhouette(shapeName,items,stream);
-    if(fit)return fit;
-  }
-  return plainGridSlots(items.length);
-}
-
-/* ---------- adjacency + assignment ---------- */
-function buildAdjacency(slots){
-  const adj=slots.map(()=>[]);
-  const makePairs=(a0,a1,b0,b1)=>{
-    const n=Math.max(2,Math.round(EDGE_SAMPLES*Math.min(a1-a0,b1-b0)));
-    const pairs=[];
-    for(let k=0;k<n;k++){
-      const t=(k+0.5)/n;
-      const ia=Math.min(EDGE_SAMPLES-1,Math.floor((a0+t*(a1-a0))*EDGE_SAMPLES));
-      const ib=Math.min(EDGE_SAMPLES-1,Math.floor((b0+t*(b1-b0))*EDGE_SAMPLES));
-      pairs.push([ia,ib]);
-    }
-    return pairs;
-  };
-  for(let i=0;i<slots.length;i++){
-    const a=slots[i];
-    for(let j=i+1;j<slots.length;j++){
-      const b=slots[j];
-      if(a.r+a.h===b.r || b.r+b.h===a.r){
-        const top=a.r+a.h===b.r?i:j, bot=top===i?j:i;
-        const tS=slots[top], bS=slots[bot];
-        const c0=Math.max(tS.c,bS.c), c1=Math.min(tS.c+tS.w,bS.c+bS.w);
-        if(c1>c0){
-          const pairs=makePairs((c0-tS.c)/tS.w,(c1-tS.c)/tS.w,(c0-bS.c)/bS.w,(c1-bS.c)/bS.w);
-          adj[top].push({other:bot,mySide:"bottom",otherSide:"top",pairs});
-          adj[bot].push({other:top,mySide:"top",otherSide:"bottom",pairs:pairs.map(([x,y])=>[y,x])});
-        }
-      }
-      if(a.c+a.w===b.c || b.c+b.w===a.c){
-        const left=a.c+a.w===b.c?i:j, right=left===i?j:i;
-        const lS=slots[left], rS=slots[right];
-        const r0=Math.max(lS.r,rS.r), r1=Math.min(lS.r+lS.h,rS.r+rS.h);
-        if(r1>r0){
-          const pairs=makePairs((r0-lS.r)/lS.h,(r1-lS.r)/lS.h,(r0-rS.r)/rS.h,(r1-rS.r)/rS.h);
-          adj[left].push({other:right,mySide:"right",otherSide:"left",pairs});
-          adj[right].push({other:left,mySide:"left",otherSide:"right",pairs:pairs.map(([x,y])=>[y,x])});
-        }
-      }
-    }
-  }
-  return adj;
-}
-
-function assignImagesToSlots(slots,items,cols,rows,stream){
-  const slotBuckets={wide:[],tall:[],big:[],sq:[]};
-  slots.forEach((s,idx)=>{(slotBuckets[s.shape]||slotBuckets.sq).push(idx);});
-
-  const pool=items.map(it=>({it,taken:false}));
-  /* Each bucket scans the remaining photos in its own order: wide prefers the
-     widest, tall the most portrait, big/sq the most square. */
-  function take(bucketName,test,cmp){
-    const want=slotBuckets[bucketName].length;
-    const chosen=[];
-    const ordered=pool.filter(e=>!e.taken).sort((a,b)=>cmp(a.it.ratio,b.it.ratio));
-    for(const e of ordered){if(chosen.length<want && test(e.it.ratio)){e.taken=true;chosen.push(e.it);}}
-    for(const e of ordered){if(!e.taken && chosen.length<want){e.taken=true;chosen.push(e.it);}}
-    return chosen;
-  }
-  const imgBuckets={
-    wide:take("wide",r=>r>1.15,(a,b)=>b-a),
-    tall:take("tall",r=>r<0.87,(a,b)=>a-b),
-    big: take("big",()=>true,(a,b)=>Math.abs(a-1)-Math.abs(b-1)),
-    sq:  take("sq",r=>r>=0.83&&r<=1.2,(a,b)=>Math.abs(a-1)-Math.abs(b-1))
-  };
-
-  const spatialMode=stream.nextInt(4);
-  const colorAxis=stream.nextInt(3);
+function orderForTone(items,stream,boundary){
   const reverse=stream.nextInt(2)===1;
-
-  const cx=cols/2, cy=rows/2;
-  const slotPos=slots.map(s=>{
-    const x=s.c+s.w/2, y=s.r+s.h/2;
-    if(spatialMode===0)return x/cols;
-    if(spatialMode===1)return y/rows;
-    if(spatialMode===2)return (x/cols+y/rows)*0.5;
-    return Math.hypot((x-cx)/cx,(y-cy)/cy);
-  });
-  const minP=Math.min(...slotPos), maxP=Math.max(...slotPos);
-  const normPos=slotPos.map(v=>(v-minP)/((maxP-minP)||1));
-
-  const rawCol=it=>{
-    const [r,g,b]=it.mean;
-    const v=colorAxis===0 ? (0.299*r+0.587*g+0.114*b)
-          : colorAxis===1 ? (r-b)
-          : (g-(r+b)*0.5);
-    return reverse?-v:v;
-  };
-  const colVals=items.map(rawCol);
-  const minC=Math.min(...colVals), maxC=Math.max(...colVals);
-  items.forEach((it,i)=>{it.colNorm=(colVals[i]-minC)/((maxC-minC)||1);});
-
-  const assignment=new Array(slots.length);
-  for(const shape of ["wide","tall","big","sq"]){
-    const sIdxs=slotBuckets[shape].slice().sort((a,b)=>normPos[a]-normPos[b]);
-    const imgs=imgBuckets[shape].slice().sort((a,b)=>a.colNorm-b.colNorm);
-    sIdxs.forEach((slotIdx,k)=>{assignment[slotIdx]=imgs[k];});
-  }
-
-  const adj=buildAdjacency(slots);
-  const pairSeamCost=(imgA,edge,imgB)=>{
-    const ea=imgA.edges[edge.mySide], eb=imgB.edges[edge.otherSide];
-    let sum=0;
-    for(const [ia,ib] of edge.pairs)sum+=rgbDist(ea[ia],eb[ib]);
-    return (sum/edge.pairs.length)/MAX_RGB_DIST;
-  };
-  const slotCost=(slotIdx,img,overrideIdx=-1,overrideImg=null)=>{
-    let cost=GRADIENT_WEIGHT*Math.abs(normPos[slotIdx]-img.colNorm);
-    for(const e of adj[slotIdx]){
-      const otherImg=(e.other===overrideIdx)?overrideImg:assignment[e.other];
-      if(otherImg)cost+=pairSeamCost(img,e,otherImg);
-    }
-    return cost;
-  };
-
-  const swappable=["sq","wide","tall","big"].filter(s=>slotBuckets[s].length>=2);
-  if(swappable.length){
-    for(let iter=0;iter<SWAP_ITERS;iter++){
-      const shape=swappable[stream.nextInt(swappable.length)];
-      const bucket=slotBuckets[shape];
-      const u=bucket[stream.nextInt(bucket.length)];
-      const v=bucket[stream.nextInt(bucket.length)];
-      if(u===v)continue;
-      const imgU=assignment[u], imgV=assignment[v];
-      if(!imgU||!imgV)continue;
-      const before=slotCost(u,imgU)+slotCost(v,imgV);
-      const after=slotCost(u,imgV,v,imgU)+slotCost(v,imgU,u,imgV);
-      if(after<before){assignment[u]=imgV; assignment[v]=imgU;}
-    }
-  }
-  return assignment;
+  const keyed=items.map(it=>({it,v:toneOf(it,boundary&&boundary.get(it))}));
+  keyed.sort((p,q)=>(p.v-q.v)*(reverse?-1:1));
+  return keyed.map(k=>k.it);
 }
 
-/* ---------- layout ---------- */
-function applyGridScale(collage,cols,rows){
-  const availW=Math.max(120,window.innerWidth-24);
-  const availH=Math.max(120,window.innerHeight-24);
-  const unit=Math.max(4,Math.floor(Math.min(availW/cols,availH/rows)));
-  collage.style.gridTemplateColumns=`repeat(${cols}, ${unit}px)`;
-  collage.style.gridTemplateRows=`repeat(${rows}, ${unit}px)`;
+/* ---------- paint ---------- */
+function applyLayout(collage,layout){
+  collage.style.height=`${Math.round(layout.height)}px`;
+  for(const p of layout.placed){
+    p.fig.style.left=`${Math.round(p.x)}px`;
+    p.fig.style.top=`${Math.round(p.y)}px`;
+    p.fig.style.width=`${Math.round(p.w)}px`;
+    p.fig.style.height=`${Math.round(p.h)}px`;
+  }
 }
 
 async function main(){
   const collage=document.getElementById("collage");
   const errEl=document.getElementById("err");
-  const toggleBtn=document.getElementById("modeToggle");
-  const statePromise=resolveSessionState();
 
   let images;
   try{images=await fetchRepoImages();}
@@ -688,37 +296,40 @@ async function main(){
     new Promise(resolve=>setTimeout(resolve,4500))
   ]);
 
-  const {shapeName,seed}=await statePromise;
-  /* Analyse once; the toggle re-plans from cached measurements. */
-  const analyzed=dedupeItems(figures.map(fig=>({fig,...analyzeImage(fig.querySelector("img"))})));
-  if(!analyzed.length)return;
+  const seed=await resolveSessionState();
+  const stream=makeByteStream(hexToBytes(seed));
 
-  let shapeOn=true, plan=null;
+  const items=figures.map(fig=>({fig,...analyzeImage(fig.querySelector("img"))}))
+                     .filter(it=>it.loaded);
 
-  function render(){
-    const stream=makeByteStream(hexToBytes(seed));
-    plan=buildPlan(shapeName,analyzed,stream,shapeOn);
-    const assigned=assignImagesToSlots(plan.slots,analyzed,plan.cols,plan.rows,stream);
-    applyGridScale(collage,plan.cols,plan.rows);
-    plan.slots.forEach((s,i)=>{
-      const fig=assigned[i].fig;
-      fig.style.gridColumn=`${s.c+1} / span ${s.w}`;
-      fig.style.gridRow=`${s.r+1} / span ${s.h}`;
-    });
-    const frag=document.createDocumentFragment();
-    assigned.forEach(it=>frag.appendChild(it.fig));
-    collage.replaceChildren(frag);
+  const width=Math.max(240,collage.clientWidth||window.innerWidth-28);
+
+  /* Pass 1: order by the tone of all four sides. Pass 2: tiles that landed in the
+     outer columns drop their outward-facing side and the order is redrawn. */
+  let ordered=orderForTone(items,stream,null);
+  let layout=computeLayout(ordered,width);
+
+  const boundary=new Map();
+  for(const p of layout.placed){
+    if(p.x===0)boundary.set(p.item,{left:true});
+    if(Math.abs(p.x+layout.colW-width)<0.5){
+      boundary.set(p.item,Object.assign(boundary.get(p.item)||{},{right:true}));
+    }
+  }
+  if(boundary.size){
+    ordered=orderForTone(items,stream,boundary);
+    layout=computeLayout(ordered,width);
   }
 
-  toggleBtn.addEventListener("click",()=>{
-    shapeOn=!shapeOn;
-    toggleBtn.textContent=shapeOn?"shape: on":"shape: off";
-    toggleBtn.setAttribute("aria-pressed",String(shapeOn));
-    render();
-  });
+  applyLayout(collage,layout);
+  const frag=document.createDocumentFragment();
+  layout.placed.forEach(p=>frag.appendChild(p.fig));
+  collage.replaceChildren(frag);
 
-  render();
-  window.addEventListener("resize",()=>{if(plan)applyGridScale(collage,plan.cols,plan.rows);});
+  window.addEventListener("resize",()=>{
+    const w=Math.max(240,collage.clientWidth||window.innerWidth-28);
+    applyLayout(collage,computeLayout(ordered,w));
+  });
 }
 
 if(typeof document!=="undefined")main();
