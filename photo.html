@@ -210,7 +210,18 @@ function buildFigures(images){
   images.forEach(({src})=>{
     const fig=document.createElement("figure");
     const link=document.createElement("a");
-    link.href=src; link.target="_blank"; link.rel="noopener";
+    link.href=src; link.rel="noopener";
+    /* Site convention: entries open as 900x700 popups, not new windows. Modifier
+       clicks keep the browser's own behaviour (open tab / save link). */
+    link.addEventListener("click",event=>{
+      if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey||event.button!==0)return;
+      event.preventDefault();
+      const w=900,h=700;
+      const left=Math.max(0,Math.round((screen.width-w)/2));
+      const top=Math.max(0,Math.round((screen.height-h)/2));
+      window.open(src,"hometown-photo",
+        `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+    });
     const img=document.createElement("img");
     img.crossOrigin="anonymous";
     img.loading="eager";      /* layout waits for decode; lazy images offscreen never load */
